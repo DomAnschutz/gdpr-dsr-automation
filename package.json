@@ -1,0 +1,19 @@
+{
+  "name": "gdpr-dsr-automation",
+  "version": "1.0.0",
+  "description": "GDPR DSR Automation - resolves No Matching Data cases from Outlook GDPR folder",
+  "main": "src/main/main.js",
+  "scripts": {
+    "start": "electron ."
+  },
+  "author": "DomAnschutz",
+  "license": "MIT",
+  "dependencies": {
+    "@azure/identity": "^4.13.0",
+    "axios": "^1.6.0",
+    "playwright": "^1.41.2"
+  },
+  "devDependencies": {
+    "electron": "^41.0.0"
+  }
+}

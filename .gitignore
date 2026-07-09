@@ -1,0 +1,4 @@
+node_modules/
+dist/
+storage_state.json
+*.log
