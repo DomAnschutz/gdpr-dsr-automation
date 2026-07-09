@@ -10,13 +10,24 @@ module.exports = async function resolveDsr(context, req) {
     return;
   }
 
-  const profileDir = process.env.LOCAL_EDGE_PROFILE_DIR || 'C:\\temp\\edge-profile-gdpr';
-  context.log(`Processing ${incidentId} — using Edge profile: ${profileDir}`);
+  const storageStatePath = process.env.LOCAL_STORAGE_STATE_PATH;
+  let browser, pwContext;
 
-  const pwContext = await chromium.launchPersistentContext(profileDir, {
-    channel: 'msedge',
-    headless: true,
-  });
+  if (storageStatePath && fs.existsSync(storageStatePath)) {
+    // Use storageState JSON (captured by dsr-automation-app)
+    context.log(`Processing ${incidentId} — using storage state: ${storageStatePath}`);
+    const storageState = JSON.parse(fs.readFileSync(storageStatePath, 'utf8'));
+    browser = await chromium.launch({ headless: true });
+    pwContext = await browser.newContext({ storageState });
+  } else {
+    // Fall back to persistent Edge profile
+    const profileDir = process.env.LOCAL_EDGE_PROFILE_DIR || 'C:\\temp\\edge-profile-gdpr';
+    context.log(`Processing ${incidentId} — using Edge profile: ${profileDir}`);
+    pwContext = await chromium.launchPersistentContext(profileDir, {
+      channel: 'msedge',
+      headless: true,
+    });
+  }
 
   const page = await pwContext.newPage();
 
@@ -47,6 +58,13 @@ module.exports = async function resolveDsr(context, req) {
     const noMatchElements = await page.getByText('No matching data was found').all();
     const noMatch = noMatchElements.length > 0;
 
+    // Debug: always log page title and a content sample
+    context.log(`Page title: "${await page.title()}"`);
+    if (!noMatch && !alreadyCompleted) {
+      const bodyText = await page.locator('body').textContent().catch(() => '');
+      context.log(`Page preview: ${bodyText.replace(/\s+/g, ' ').trim().substring(0, 300)}`);
+    }
+
     if (noMatch) {
       for (const element of noMatchElements) {
         if (await element.isVisible()) await element.click();
@@ -63,5 +81,6 @@ module.exports = async function resolveDsr(context, req) {
 
   } finally {
     await pwContext.close();
+    if (browser) await browser.close().catch(() => {});
   }
 };
