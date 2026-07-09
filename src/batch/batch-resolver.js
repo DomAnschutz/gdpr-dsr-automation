@@ -1,5 +1,6 @@
 const fs = require('fs');
 const resolveDsr = require('../resolve-dsr/index');
+const { fetchAndMergeEmails } = require('../graph/email-fetcher');
 
 function readPendingDsrs(filePath) {
   if (!fs.existsSync(filePath)) return [];
@@ -27,6 +28,9 @@ async function runBatch(onProgress) {
 
   logger.log('\n=== GDPR DSR Batch Processor ===');
   logger.log(`Started at: ${new Date().toLocaleString()}\n`);
+
+  // Fetch fresh emails from GDPR folder before processing
+  await fetchAndMergeEmails(pendingPath, (msg) => logger.log(msg));
 
   const emails = readPendingDsrs(pendingPath);
 
