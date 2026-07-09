@@ -10,19 +10,27 @@ module.exports = async function resolveDsr(context, req) {
     return;
   }
 
+  // Always prefer Edge persistent profile (has real session cookies);
+  // only fall back to storageState if the profile directory doesn't exist yet
+  const profileDir = process.env.LOCAL_EDGE_PROFILE_DIR || 'C:\\temp\\edge-profile-gdpr';
   const storageStatePath = process.env.LOCAL_STORAGE_STATE_PATH;
   let browser, pwContext;
 
-  if (storageStatePath && fs.existsSync(storageStatePath)) {
-    // Use storageState JSON (captured by dsr-automation-app)
+  const profileExists = fs.existsSync(path.join(profileDir, 'Default'));
+
+  if (profileExists) {
+    context.log(`Processing ${incidentId} — using Edge profile: ${profileDir}`);
+    pwContext = await chromium.launchPersistentContext(profileDir, {
+      channel: 'msedge',
+      headless: true,
+    });
+  } else if (storageStatePath && fs.existsSync(storageStatePath)) {
     context.log(`Processing ${incidentId} — using storage state: ${storageStatePath}`);
     const storageState = JSON.parse(fs.readFileSync(storageStatePath, 'utf8'));
     browser = await chromium.launch({ headless: true });
     pwContext = await browser.newContext({ storageState });
   } else {
-    // Fall back to persistent Edge profile
-    const profileDir = process.env.LOCAL_EDGE_PROFILE_DIR || 'C:\\temp\\edge-profile-gdpr';
-    context.log(`Processing ${incidentId} — using Edge profile: ${profileDir}`);
+    context.log(`Processing ${incidentId} — using Edge profile (no Default yet): ${profileDir}`);
     pwContext = await chromium.launchPersistentContext(profileDir, {
       channel: 'msedge',
       headless: true,
@@ -54,26 +62,48 @@ module.exports = async function resolveDsr(context, req) {
     // Check if already completed
     const alreadyCompleted = await page.getByText('This request has been completed in IcM').isVisible().catch(() => false);
 
-    // Check for "No matching data was found"
-    const noMatchElements = await page.getByText('No matching data was found').all();
-    const noMatch = noMatchElements.length > 0;
+    // Check for "No matching data was found" options in the table
+    const noMatchLabels = await page.getByText('No matching data was found').all();
+    const noMatch = noMatchLabels.length > 0;
 
-    // Debug: always log page title and a content sample
-    context.log(`Page title: "${await page.title()}"`);
-    if (!noMatch && !alreadyCompleted) {
-      const bodyText = await page.locator('body').textContent().catch(() => '');
-      context.log(`Page preview: ${bodyText.replace(/\s+/g, ' ').trim().substring(0, 300)}`);
-    }
+    context.log(`alreadyCompleted: ${alreadyCompleted}, noMatchRows: ${noMatchLabels.length}`);
 
     if (noMatch) {
-      for (const element of noMatchElements) {
-        if (await element.isVisible()) await element.click();
+      // Click the checkbox preceding each "No matching data was found" label
+      for (const label of noMatchLabels) {
+        if (!await label.isVisible().catch(() => false)) continue;
+        // Try finding the closest preceding checkbox input
+        const checkbox = label.locator('xpath=preceding-sibling::input[@type="checkbox"][1]');
+        if (await checkbox.isVisible().catch(() => false)) {
+          await checkbox.check().catch(() => {});
+        } else {
+          // Fallback: click the label text itself (may act as label-for)
+          await label.click().catch(() => {});
+        }
       }
-      const verifyElements = await page.getByText('I verify that no matching data was found').all();
-      for (const element of verifyElements) {
-        if (await element.isVisible()) await element.click();
+
+      await page.waitForTimeout(800);
+
+      // Tick "Please resolve all Actions" checkbox
+      const resolveAllCheckbox = page.locator('input[type="checkbox"]').filter({ hasText: '' }).last();
+      const resolveAllLabel = page.getByText('Please resolve all Actions');
+      if (await resolveAllLabel.isVisible().catch(() => false)) {
+        await resolveAllLabel.click().catch(() => {});
       }
-      await page.getByRole('button', { name: /Resolve Icm Ticket/i }).click();
+
+      await page.waitForTimeout(500);
+
+      // Click Resolve IcM Ticket button (wait for it to become enabled)
+      const resolveBtn = page.getByRole('button', { name: /Resolve Icm Ticket/i });
+      await resolveBtn.waitFor({ state: 'visible', timeout: 5000 }).catch(() => {});
+      const isEnabled = await resolveBtn.isEnabled().catch(() => false);
+      if (isEnabled) {
+        await resolveBtn.click();
+        await page.waitForTimeout(1500);
+        context.log('Clicked Resolve IcM Ticket');
+      } else {
+        context.log('⚠ Resolve button not enabled — some checkboxes may not have been ticked');
+      }
     }
 
     const status = (noMatch || alreadyCompleted) ? 'resolved' : 'skipped';
