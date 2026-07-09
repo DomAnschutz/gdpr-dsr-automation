@@ -24,30 +24,23 @@
     .status.ok { background: #dcfce7; color: #15803d; }
     .status.pending { background: #fef9c3; color: #854d0e; }
     .status.error { background: #fee2e2; color: #dc2626; }
-    .log-box { background: #0f172a; color: #e2e8f0; font-family: 'Consolas', monospace; font-size: 12px; border-radius: 6px; padding: 14px; height: 300px; overflow-y: auto; white-space: pre-wrap; line-height: 1.5; }
+    .log-box { background: #0f172a; color: #e2e8f0; font-family: 'Consolas', monospace; font-size: 12px; border-radius: 6px; padding: 14px; height: 340px; overflow-y: auto; white-space: pre-wrap; line-height: 1.5; }
     .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+    .info-box { background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 6px; padding: 10px 14px; font-size: 12px; color: #1e40af; margin-bottom: 12px; }
   </style>
 </head>
 <body>
   <header>
     <h1>🔒 GDPR DSR Automation</h1>
-    <p>Reads unread emails from your GDPR folder and auto-resolves "No Matching Data" cases</p>
+    <p>Processes pending DSR requests and auto-resolves "No Matching Data" cases</p>
   </header>
   <main>
-    <!-- Step 1: Microsoft Graph auth -->
-    <div class="card">
-      <h2><span class="step-num" id="step1-num">1</span> Connect to Microsoft (Email Access)</h2>
-      <p style="font-size:13px;color:#6b7280;margin-bottom:12px;">Grants read access to your GDPR mail folder. You'll be given a code to enter in a browser — one-time setup.</p>
-      <div class="row">
-        <button class="btn-primary" id="btn-connect">🔗 Connect to Microsoft</button>
-        <span id="graph-status" class="status pending">Not connected</span>
-      </div>
-    </div>
+    <div class="info-box">📬 Pending DSRs are populated each morning by Microsoft Scout reading your GDPR email folder. Results are synced back automatically.</div>
 
-    <!-- Step 2: DSI portal auth -->
+    <!-- Step 1: DSI portal auth -->
     <div class="card">
-      <h2><span class="step-num" id="step2-num">2</span> Capture DSI Portal Authentication</h2>
-      <p style="font-size:13px;color:#6b7280;margin-bottom:12px;">Launches Edge so you can log in to the DSI portal. Click "Confirm Login" once you're signed in.</p>
+      <h2><span class="step-num" id="step1-num">1</span> Capture DSI Portal Authentication</h2>
+      <p style="font-size:13px;color:#6b7280;margin-bottom:12px;">Launches Edge so you can log in to the DSI portal. Click "Confirm Login" once signed in. Only needed once (or when session expires).</p>
       <div class="row">
         <button class="btn-primary" id="btn-launch-edge">🔑 Launch Edge for Login</button>
         <button class="btn-success" id="btn-confirm-auth" disabled>✓ Confirm Login</button>
@@ -55,11 +48,14 @@
       </div>
     </div>
 
-    <!-- Step 3: Run -->
+    <!-- Step 2: Run -->
     <div class="card">
-      <h2><span class="step-num" id="step3-num">3</span> Process DSR Emails</h2>
-      <p style="font-size:13px;color:#6b7280;margin-bottom:12px;">Reads all unread emails in your GDPR folder, processes each DSR, and marks resolved ones as read. Runs automatically every hour.</p>
-      <button class="btn-run" id="btn-run" disabled>▶️ Process GDPR Emails</button>
+      <h2><span class="step-num" id="step2-num">2</span> Process DSR Requests</h2>
+      <p style="font-size:13px;color:#6b7280;margin-bottom:12px;">Processes all pending DSRs from your GDPR folder. Runs automatically every hour. Resolved cases are marked as read by Scout.</p>
+      <div class="row">
+        <button class="btn-run" id="btn-run" disabled>▶️ Process Now</button>
+        <span id="pending-count" style="font-size:13px;color:#6b7280;"></span>
+      </div>
     </div>
 
     <!-- Log output -->
@@ -72,3 +68,4 @@
   <script src="renderer.js"></script>
 </body>
 </html>
+

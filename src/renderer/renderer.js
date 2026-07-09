@@ -1,12 +1,11 @@
 const { ipcRenderer } = require('electron');
 
 const log = document.getElementById('log');
-const btnConnect = document.getElementById('btn-connect');
 const btnLaunchEdge = document.getElementById('btn-launch-edge');
 const btnConfirmAuth = document.getElementById('btn-confirm-auth');
 const btnRun = document.getElementById('btn-run');
-const graphStatus = document.getElementById('graph-status');
 const dsiStatus = document.getElementById('dsi-status');
+const pendingCount = document.getElementById('pending-count');
 
 function appendLog(msg) {
   log.textContent += msg + '\n';
@@ -22,36 +21,17 @@ function setStatus(el, numEl, text, type) {
 ipcRenderer.on('progress', (_, msg) => appendLog(msg));
 
 // Check initial auth status
-ipcRenderer.invoke('auth-status').then(({ graphToken, dsiAuth }) => {
-  if (graphToken) {
-    setStatus(graphStatus, document.getElementById('step1-num'), '✓ Connected', 'ok');
-  }
+ipcRenderer.invoke('auth-status').then(({ dsiAuth, pendingCount: count }) => {
   if (dsiAuth) {
-    setStatus(dsiStatus, document.getElementById('step2-num'), '✓ Authentication captured', 'ok');
-  }
-  if (graphToken && dsiAuth) {
+    setStatus(dsiStatus, document.getElementById('step1-num'), '✓ Authentication captured', 'ok');
     btnRun.disabled = false;
   }
-});
-
-// Step 1: Connect to Microsoft
-btnConnect.addEventListener('click', async () => {
-  btnConnect.disabled = true;
-  setStatus(graphStatus, null, 'Authenticating — check the log below for your code...', 'pending');
-  appendLog('Requesting Microsoft authentication...');
-  const result = await ipcRenderer.invoke('connect-microsoft');
-  if (result.success) {
-    setStatus(graphStatus, document.getElementById('step1-num'), '✓ Connected', 'ok');
-    appendLog(result.message);
-    checkRunReady();
-  } else {
-    setStatus(graphStatus, null, `✗ ${result.error}`, 'error');
-    appendLog(`✗ Auth failed: ${result.error}`);
-    btnConnect.disabled = false;
+  if (count > 0) {
+    pendingCount.textContent = `${count} pending DSR(s) ready to process`;
   }
 });
 
-// Step 2a: Launch Edge
+// Step 1a: Launch Edge
 btnLaunchEdge.addEventListener('click', async () => {
   const result = await ipcRenderer.invoke('capture-auth');
   if (result.launched) {
@@ -62,14 +42,14 @@ btnLaunchEdge.addEventListener('click', async () => {
   }
 });
 
-// Step 2b: Confirm login
+// Step 1b: Confirm login
 btnConfirmAuth.addEventListener('click', async () => {
   btnConfirmAuth.disabled = true;
   const result = await ipcRenderer.invoke('confirm-auth');
   if (result.success) {
-    setStatus(dsiStatus, document.getElementById('step2-num'), '✓ Authentication captured', 'ok');
+    setStatus(dsiStatus, document.getElementById('step1-num'), '✓ Authentication captured', 'ok');
     appendLog(result.message);
-    checkRunReady();
+    btnRun.disabled = false;
   } else {
     setStatus(dsiStatus, null, `✗ ${result.error}`, 'error');
     appendLog(`✗ ${result.error}`);
@@ -77,17 +57,12 @@ btnConfirmAuth.addEventListener('click', async () => {
   }
 });
 
-// Step 3: Run
+// Step 2: Run
 btnRun.addEventListener('click', async () => {
   btnRun.disabled = true;
   btnRun.textContent = '⏳ Processing...';
   await ipcRenderer.invoke('run-batch');
   btnRun.disabled = false;
-  btnRun.textContent = '▶️ Process GDPR Emails';
+  btnRun.textContent = '▶️ Process Now';
 });
 
-function checkRunReady() {
-  const graphOk = graphStatus.classList.contains('ok');
-  const dsiOk = dsiStatus.classList.contains('ok');
-  if (graphOk && dsiOk) btnRun.disabled = false;
-}

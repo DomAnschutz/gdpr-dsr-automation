@@ -3,13 +3,14 @@ const path = require('path');
 const fs = require('fs');
 const { chromium } = require('playwright');
 const { runBatch } = require('../batch/batch-resolver');
-const { getGraphToken, listUnreadGdprEmails, markEmailRead } = require('../graph/graph-client');
 
 let mainWindow;
 let hourlyTimer = null;
 let batchInProgress = false;
 const EDGE_PROFILE_DIR = 'C:\\temp\\edge-profile-gdpr';
 const SCHEDULER_FILE = 'scheduler-state.json';
+// Shared JSON file written by Scout automation, read by this app
+const PENDING_DSRS_PATH = path.join('C:\\Users\\doanschu\\AppData\\Roaming\\gdpr-dsr-automation', 'pending-dsrs.json');
 
 function getSchedulerPath() {
   return path.join(app.getPath('userData'), SCHEDULER_FILE);
@@ -64,9 +65,7 @@ app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(
 app.on('before-quit', () => { if (hourlyTimer) clearInterval(hourlyTimer); });
 
 function isAuthReady() {
-  const tokenPath = path.join(app.getPath('userData'), 'graph-token.json');
-  const profileReady = fs.existsSync(path.join(EDGE_PROFILE_DIR, 'Default'));
-  return fs.existsSync(tokenPath) && profileReady;
+  return fs.existsSync(path.join(EDGE_PROFILE_DIR, 'Default'));
 }
 
 function startHourlyChecks() {
@@ -87,8 +86,7 @@ async function runWithProgress(trigger = 'manual') {
   process.env.LOCAL_MODE = 'true';
   process.env.LOCAL_EDGE_PROFILE_DIR = EDGE_PROFILE_DIR;
   process.env.LOCAL_DEBUG_OUTPUT_DIR = path.join(app.getPath('userData'), 'debug');
-  const tokenPath = path.join(app.getPath('userData'), 'graph-token.json');
-  process.env.GRAPH_TOKEN_PATH = tokenPath;
+  process.env.PENDING_DSRS_PATH = PENDING_DSRS_PATH;
   try {
     await runBatch(send);
   } catch (e) {
@@ -98,18 +96,19 @@ async function runWithProgress(trigger = 'manual') {
   }
 }
 
-// IPC: Connect to Microsoft (Graph API token via device code)
-ipcMain.handle('connect-microsoft', async () => {
-  const tokenPath = path.join(app.getPath('userData'), 'graph-token.json');
-  try {
-    const result = await getGraphToken(tokenPath, (msg) => send(msg));
-    return { success: true, message: result };
-  } catch (e) {
-    return { success: false, error: e.message };
-  }
+// IPC: Check auth status
+ipcMain.handle('auth-status', async () => {
+  const markerPath = path.join(app.getPath('userData'), 'dsi-auth.json');
+  const pendingCount = (() => {
+    try {
+      if (!fs.existsSync(PENDING_DSRS_PATH)) return 0;
+      const data = JSON.parse(fs.readFileSync(PENDING_DSRS_PATH, 'utf8'));
+      return (data.pending || []).length;
+    } catch { return 0; }
+  })();
+  return { dsiAuth: fs.existsSync(markerPath), pendingCount };
 });
 
-// IPC: Capture DSI portal auth (launch Edge)
 ipcMain.handle('capture-auth', async () => {
   const edgePath = findEdgePath();
   if (!edgePath) return { launched: false, error: 'Microsoft Edge not found.' };
