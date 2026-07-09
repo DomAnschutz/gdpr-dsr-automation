@@ -151,13 +151,3 @@ ipcMain.handle('run-batch', async () => {
     return { success: false, error: e.message };
   }
 });
-
-// IPC: Check auth status
-ipcMain.handle('auth-status', async () => {
-  const tokenPath = path.join(app.getPath('userData'), 'graph-token.json');
-  const markerPath = path.join(app.getPath('userData'), 'dsi-auth.json');
-  return {
-    graphToken: fs.existsSync(tokenPath),
-    dsiAuth: fs.existsSync(markerPath),
-  };
-});
