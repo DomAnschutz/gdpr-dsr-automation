@@ -1,4 +1,4 @@
-const { exec } = require('child_process');
+const { spawn } = require('child_process');
 const fs = require('fs');
 
 const WORKIQ = 'C:\\Users\\doanschu\\.copilot\\bin\\workiq.cmd';
@@ -7,22 +7,26 @@ const GDPR_FOLDER_ID = 'AAMkADYzNzFhNDllLTdlZTktNDI0Ni1iMjZkLWE2NzA4YjYzNjZmOQAu
 async function fetchAndMergeEmails(pendingPath, logger) {
   logger('📬 Checking GDPR folder for new unread emails...');
 
-  const query = [
-    `List all unread emails in mail folder ID "${GDPR_FOLDER_ID}".`,
-    'For each email extract: the full email ID, the incident ID (number after "ID " in subject),',
-    'and the DSI portal GUID from "NGPx-Prod: {GUID}" in the body.',
-    'Return ONLY a valid JSON array with no other text, example:',
-    '[{"emailId":"AAMk...","incidentId":"123456","guid":"xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"}]'
-  ].join(' ');
+  // Simple query — no special chars to avoid shell parsing issues
+  const query = `List all unread emails in my GDPR mail folder (folder ID ${GDPR_FOLDER_ID}). For each email return the full email id, the incident id number from the subject line, and the DSI portal GUID from NGPx-Prod in the body. Return only a JSON array like this: [{"emailId":"...","incidentId":"...","guid":"..."}]`;
 
   return new Promise((resolve) => {
-    exec(`"${WORKIQ}" ask -q "${query.replace(/"/g, '\\"')}"`, { timeout: 60000 }, (err, stdout) => {
-      if (err) {
-        logger(`⚠ Could not fetch emails via workiq: ${err.message}`);
+    let stdout = '';
+    let stderr = '';
+
+    // Use spawn to pass args as array — avoids all shell quoting issues
+    const child = spawn('cmd.exe', ['/c', WORKIQ, 'ask', '-q', query], { timeout: 90000 });
+
+    child.stdout.on('data', d => { stdout += d.toString(); });
+    child.stderr.on('data', d => { stderr += d.toString(); });
+
+    child.on('close', (code) => {
+      if (code !== 0) {
+        logger(`⚠ workiq exited with code ${code}: ${stderr.trim()}`);
         return resolve(0);
       }
 
-      // Extract JSON array from output (AI may include surrounding text)
+      // Extract JSON array from output
       const match = stdout.match(/\[[\s\S]*?\]/);
       if (!match) {
         logger('⚠ No email data returned from workiq.');
@@ -71,7 +75,13 @@ async function fetchAndMergeEmails(pendingPath, logger) {
 
       resolve(added);
     });
+
+    child.on('error', (err) => {
+      logger(`⚠ Could not run workiq: ${err.message}`);
+      resolve(0);
+    });
   });
 }
 
 module.exports = { fetchAndMergeEmails };
+
