@@ -62,7 +62,7 @@ async function runBatch(onProgress) {
         break;
       }
 
-      writeResult(pendingPath, { emailId: email.emailId, incidentId: email.incidentId, status });
+      writeResult(pendingPath, { emailId: email.emailId, incidentId: email.incidentId, guid: email.guid, url: email.url, status });
 
       if (status === 'resolved') {
         logger.log(`  ✓ RESOLVED in ${duration}s`);
@@ -73,7 +73,7 @@ async function runBatch(onProgress) {
       }
     } catch (e) {
       logger.log(`  ✗ ERROR: ${e.message}`);
-      writeResult(pendingPath, { emailId: email.emailId, incidentId: email.incidentId, status: 'error' });
+      writeResult(pendingPath, { emailId: email.emailId, incidentId: email.incidentId, guid: email.guid, url: email.url, status: 'error' });
       skipped++;
     }
 
