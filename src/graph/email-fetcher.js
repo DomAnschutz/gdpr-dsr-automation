@@ -26,8 +26,9 @@ async function fetchAndMergeEmails(pendingPath, logger) {
         return resolve(0);
       }
 
-      // Extract JSON array from output
-      const match = stdout.match(/\[[\s\S]*?\]/);
+      // Extract JSON array from output — workiq may wrap it in text
+      // Use a greedy match to get the full array including nested objects
+      const match = stdout.match(/\[[\s\S]*\]/);
       if (!match) {
         logger('⚠ No email data returned from workiq.');
         return resolve(0);
@@ -35,7 +36,9 @@ async function fetchAndMergeEmails(pendingPath, logger) {
 
       let emails;
       try {
-        emails = JSON.parse(match[0]);
+        // Strip control characters (0x00-0x1F except tab/newline which are valid whitespace)
+        const cleanJson = match[0].replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '');
+        emails = JSON.parse(cleanJson);
       } catch (e) {
         logger(`⚠ Could not parse email JSON: ${e.message}`);
         return resolve(0);
@@ -48,7 +51,8 @@ async function fetchAndMergeEmails(pendingPath, logger) {
 
       const seen = new Set([
         ...(data.pending || []).map(e => e.emailId),
-        ...(data.results || []).map(e => e.emailId),
+        // Only exclude resolved items — errors/skips should be retried
+        ...(data.results || []).filter(e => e.status === 'resolved').map(e => e.emailId),
       ]);
 
       let added = 0;
