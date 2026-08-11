@@ -2,90 +2,156 @@ const { spawn } = require('child_process');
 const fs = require('fs');
 
 const WORKIQ = 'C:\\Users\\doanschu\\.copilot\\bin\\workiq.cmd';
-const GDPR_FOLDER_ID = 'AAMkADYzNzFhNDllLTdlZTktNDI0Ni1iMjZkLWE2NzA4YjYzNjZmOQAuAAAAAAA7CFv4kdx9R5HIp97aLDT_AQDU5dqTMFFaTI7Z1iU2Y-HPAAmqI_QpAAA=';
 
-async function fetchAndMergeEmails(pendingPath, logger) {
-  logger('📬 Checking GDPR folder for new unread emails...');
+function extractEmailIdFromText(text) {
+  const match = text.match(/ItemID=([A-Za-z0-9%+/_=-]+)/);
+  if (!match) return null;
+  try {
+    const decoded = decodeURIComponent(match[1]);
+    if (!decoded.startsWith('AAMk')) return null;
+    // Convert to URL-safe Base64 (Graph API requires - and _ instead of + and /)
+    return decoded.replace(/\+/g, '-').replace(/\//g, '_');
+  } catch { return null; }
+}
 
-  // Simple query — no special chars to avoid shell parsing issues
-  const query = `List all unread emails in my GDPR mail folder (folder ID ${GDPR_FOLDER_ID}). For each email return the full email id, the incident id number from the subject line, and the DSI portal GUID from NGPx-Prod in the body. Return only a JSON array like this: [{"emailId":"...","incidentId":"...","guid":"..."}]`;
+function cleanAnsi(text) {
+  return text
+    .replace(/\x1b\[[0-9;]*m/g, '')
+    .replace(/\x1b\]8;;[^\x1b]*\x1b\\/g, ' ')
+    .replace(/\*\*/g, '')
+    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '');
+}
 
+let fetchInProgress = false;
+
+function runWorkiq(question) {
   return new Promise((resolve) => {
-    let stdout = '';
-    let stderr = '';
+    let out = '';
+    let killed = false;
 
-    // Use spawn to pass args as array — avoids all shell quoting issues
-    const child = spawn('cmd.exe', ['/c', WORKIQ, 'ask', '-q', query], { timeout: 90000 });
+    const child = spawn('cmd.exe', ['/c', WORKIQ, 'ask', '-q', question]);
 
-    child.stdout.on('data', d => { stdout += d.toString(); });
-    child.stderr.on('data', d => { stderr += d.toString(); });
-
-    child.on('close', (code) => {
-      if (code !== 0) {
-        logger(`⚠ workiq exited with code ${code}: ${stderr.trim()}`);
-        return resolve(0);
-      }
-
-      // Extract JSON array from output — workiq may wrap it in text
-      // Use a greedy match to get the full array including nested objects
-      const match = stdout.match(/\[[\s\S]*\]/);
-      if (!match) {
-        logger('⚠ No email data returned from workiq.');
-        return resolve(0);
-      }
-
-      let emails;
+    // Hard kill after 90 seconds
+    const killer = setTimeout(() => {
+      killed = true;
+      try { child.kill('SIGKILL'); } catch {}
+      // Also kill any child cmd/node processes
       try {
-        // Strip control characters (0x00-0x1F except tab/newline which are valid whitespace)
-        const cleanJson = match[0].replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '');
-        emails = JSON.parse(cleanJson);
-      } catch (e) {
-        logger(`⚠ Could not parse email JSON: ${e.message}`);
-        return resolve(0);
-      }
+        const { execSync } = require('child_process');
+        execSync(`taskkill /PID ${child.pid} /T /F`, { stdio: 'ignore' });
+      } catch {}
+      resolve(out || null);
+    }, 90000);
 
-      let data = { pending: [], results: [] };
-      if (fs.existsSync(pendingPath)) {
-        try { data = JSON.parse(fs.readFileSync(pendingPath, 'utf8')); } catch {}
-      }
-
-      const seen = new Set([
-        ...(data.pending || []).map(e => e.emailId),
-        // Only exclude resolved items — errors/skips should be retried
-        ...(data.results || []).filter(e => e.status === 'resolved').map(e => e.emailId),
-      ]);
-
-      let added = 0;
-      for (const email of emails) {
-        if (email.guid && !seen.has(email.emailId)) {
-          data.pending.push({
-            emailId: email.emailId,
-            incidentId: email.incidentId,
-            guid: email.guid,
-            url: `https://dsiportal.trafficmanager.net/${email.guid}`,
-            addedAt: new Date().toISOString(),
-          });
-          added++;
-        }
-      }
-
-      if (added > 0) {
-        data.lastUpdated = new Date().toISOString();
-        fs.writeFileSync(pendingPath, JSON.stringify(data, null, 2), 'utf8');
-        logger(`📬 Added ${added} new DSR(s) from GDPR folder.`);
-      } else {
-        logger('📬 No new unread GDPR emails found.');
-      }
-
-      resolve(added);
+    child.stdout.on('data', d => { out += d.toString(); });
+    child.stderr.on('data', () => {});
+    child.on('close', code => {
+      if (killed) return;
+      clearTimeout(killer);
+      resolve(code === 0 ? out : null);
     });
-
-    child.on('error', (err) => {
-      logger(`⚠ Could not run workiq: ${err.message}`);
-      resolve(0);
+    child.on('error', () => {
+      clearTimeout(killer);
+      resolve(null);
     });
   });
 }
 
-module.exports = { fetchAndMergeEmails };
+async function fetchAndMergeEmails(pendingPath, logger) {
+  // Prevent concurrent fetches from stacking up
+  if (fetchInProgress) {
+    logger('⚠ Email fetch already in progress, skipping.');
+    return 0;
+  }
+  fetchInProgress = true;
+  try {
+  logger('Checking GDPR folder for new unread emails...');
 
+  const output = await runWorkiq(
+    'List unread emails in my GDPR mail folder and for each one include the UUID from the Source NGPx-Prod field in the body.'
+  );
+
+  if (!output) {
+    logger('workiq returned no output.');
+    return 0;
+  }
+
+  const clean = cleanAnsi(output);
+
+  // Find each incident ID and extract surrounding emailId + GUID
+  const idRegex = /\bID\s+(\d{7,10})\b/g;
+  const entries = [];
+  let m;
+  while ((m = idRegex.exec(clean)) !== null) {
+    const incidentId = m[1];
+    // Look in a 1200-char window around each ID occurrence
+    const before = clean.slice(Math.max(0, m.index - 300), m.index);
+    const after = clean.slice(m.index, m.index + 900);
+    const combined = before + after;
+
+    const emailId = extractEmailIdFromText(combined);
+    const guidMatch = combined.match(/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i);
+
+    if (emailId && guidMatch) {
+      entries.push({ incidentId, emailId, guid: guidMatch[1].toLowerCase() });
+    }
+  }
+
+  // Deduplicate by emailId
+  const seenIds = new Set();
+  const unique = entries.filter(e => {
+    if (seenIds.has(e.emailId)) return false;
+    seenIds.add(e.emailId);
+    return true;
+  });
+
+  if (unique.length === 0) {
+    logger('No new unread GDPR emails found.');
+    return 0;
+  }
+
+  let data = { pending: [], results: [] };
+  if (fs.existsSync(pendingPath)) {
+    try {
+      const raw = fs.readFileSync(pendingPath, 'utf8').replace(/^\uFEFF/, '');
+      data = JSON.parse(raw);
+    } catch {}
+  }
+
+  // Deduplicate by incidentId (not emailId) to avoid Base64 encoding variant mismatches
+  const alreadySeenIncidents = new Set([
+    ...(data.pending || []).map(e => e.incidentId),
+    ...(data.results || []).filter(e => e.status === 'resolved').map(e => e.incidentId),
+  ]);
+
+  let added = 0;
+  for (const email of unique) {
+    if (alreadySeenIncidents.has(email.incidentId)) continue;
+    data.pending.push({
+      emailId: email.emailId,
+      incidentId: email.incidentId,
+      guid: email.guid,
+      url: 'https://dsiportal.trafficmanager.net/' + email.guid,
+      addedAt: new Date().toISOString(),
+    });
+    alreadySeenIncidents.add(email.incidentId);
+    added++;
+  }
+
+  if (added > 0) {
+    data.lastUpdated = new Date().toISOString();
+    fs.writeFileSync(pendingPath, JSON.stringify(data, null, 2), 'utf8');
+    logger('Added ' + added + ' new DSR(s) from GDPR folder.');
+  } else {
+    logger('No new unread GDPR emails to add.');
+  }
+
+  fetchInProgress = false;
+  return added;
+  } catch (e) {
+    fetchInProgress = false;
+    throw e;
+  }
+}
+
+module.exports = { fetchAndMergeEmails };
